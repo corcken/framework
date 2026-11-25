@@ -43,12 +43,15 @@ module grundform_3fach() {
 
 module aussparung_3fach() {
     union() {
-        sphere(d=innen_durchmesser);
+        // Bohrungen beginnen ab aussen_durchmesser/2 -> Anstoßkante an jeder Muffe
         rotate([0, 90, 0])
-            cylinder(d=innen_durchmesser, h=muffen_laenge + aussen_durchmesser + 2);
+            translate([0, 0, aussen_durchmesser/2])
+            cylinder(d=innen_durchmesser, h=muffen_laenge + 2);
         rotate([-90, 0, 0])
-            cylinder(d=innen_durchmesser, h=muffen_laenge + aussen_durchmesser + 2);
-        cylinder(d=innen_durchmesser, h=muffen_laenge + aussen_durchmesser + 2);
+            translate([0, 0, aussen_durchmesser/2])
+            cylinder(d=innen_durchmesser, h=muffen_laenge + 2);
+        translate([0, 0, aussen_durchmesser/2])
+            cylinder(d=innen_durchmesser, h=muffen_laenge + 2);
     }
 }
 

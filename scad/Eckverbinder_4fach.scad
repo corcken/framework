@@ -27,12 +27,14 @@ module eckverbinder_4fach() {
             rotate([-90, 0, 0])
                 cylinder(d=aussen_durchmesser, h=muffen_laenge + (aussen_durchmesser/2));
         }
-        // Hohlräume
+        // Hohlräume (Standrohr Z durchgehend, X & Y Abgänge mit Anstoßkante)
         cylinder(d=innen_durchmesser, h=(muffen_laenge * 2) + aussen_durchmesser + 2, center=true);
         rotate([0, 90, 0])
-            cylinder(d=innen_durchmesser, h=muffen_laenge + aussen_durchmesser + 2);
+            translate([0, 0, aussen_durchmesser/2])
+            cylinder(d=innen_durchmesser, h=muffen_laenge + 2);
         rotate([-90, 0, 0])
-            cylinder(d=innen_durchmesser, h=muffen_laenge + aussen_durchmesser + 2);
+            translate([0, 0, aussen_durchmesser/2])
+            cylinder(d=innen_durchmesser, h=muffen_laenge + 2);
 
         // Fixierbohrungen
         translate([(aussen_durchmesser/2) + (muffen_laenge/2), 0, aussen_durchmesser/2])

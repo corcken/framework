@@ -1,17 +1,20 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Box,
   Download,
+  Eye,
   FileArchive,
   FileText,
   FolderOpen,
   Layers,
+  RotateCcw,
   RotateCw,
   Ruler,
   Save,
   ShieldAlert,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   CATALOG_ITEMS,
@@ -47,11 +50,20 @@ export function App() {
   const setPendingPort = useConfigStore((s) => s.setPendingPort);
   const showDimensions = useConfigStore((s) => s.showDimensions);
   const setShowDimensions = useConfigStore((s) => s.setShowDimensions);
+  const xrayMode = useConfigStore((s) => s.xrayMode);
+  const setXrayMode = useConfigStore((s) => s.setXrayMode);
+  const rotateModalOpen = useConfigStore((s) => s.rotateModalOpen);
+  const setRotateModalOpen = useConfigStore((s) => s.setRotateModalOpen);
+  const copySelected = useConfigStore((s) => s.copySelected);
+  const pasteClipboard = useConfigStore((s) => s.pasteClipboard);
+  const selectedNodeUids = useConfigStore((s) => s.selectedNodeUids);
+  const selectedPipeUids = useConfigStore((s) => s.selectedPipeUids);
 
   const addNode = useConfigStore((s) => s.addNode);
   const addFreePipe = useConfigStore((s) => s.addFreePipe);
   const addPipeFromPort = useConfigStore((s) => s.addPipeFromPort);
   const rotateNodeAxis = useConfigStore((s) => s.rotateNodeAxis);
+  const rotatePipeAxis = useConfigStore((s) => s.rotatePipeAxis);
   const setItemColor = useConfigStore((s) => s.setItemColor);
   const updatePipeLength = useConfigStore((s) => s.updatePipeLength);
   const deleteSelected = useConfigStore((s) => s.deleteSelected);
@@ -61,12 +73,44 @@ export function App() {
   const importProjectFile = useConfigStore((s) => s.importProjectFile);
 
   const [portPipeLen, setPortPipeLen] = useState(400);
+  const [pipeLenDraft, setPipeLenDraft] = useState('500');
   const [catalogSearch, setCatalogSearch] = useState('');
   const [rightTab, setRightTab] = useState<'props' | 'bom' | 'statics'>('bom');
   const [busyZip, setBusyZip] = useState(false);
 
   const selectedNode = selectedType === 'node' ? nodes.find((n) => n.uid === selectedUid) : undefined;
   const selectedPipe = selectedType === 'pipe' ? pipes.find((p) => p.uid === selectedUid) : undefined;
+
+  // Automatisch zum Bauteil-Tab wechseln, wenn ein Teil/Rohr/Port gewählt wird
+  useEffect(() => {
+    if (selectedUid || pendingPort) {
+      setRightTab('props');
+    }
+  }, [selectedUid, pendingPort]);
+
+  // Strg+C / Strg+V für Elemente (auch Mehrfachauswahl mit Shift+Klick)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        copySelected();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        pasteClipboard();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [copySelected, pasteClipboard]);
+
+  // Lokales Eingabefeld mit aktueller Rohrlänge synchronisieren
+  useEffect(() => {
+    if (selectedPipe) {
+      setPipeLenDraft(String(getPipeAxisLengthMm(selectedPipe)));
+    }
+  }, [selectedPipe?.uid, selectedPipe?.startPos, selectedPipe?.endPos]);
 
   const { nodeRows, pipeRows } = buildBom(nodes, pipes);
   const bounds = computeFrameBounds(nodes, pipes);
@@ -156,6 +200,13 @@ export function App() {
             title="Maße in 3D anzeigen"
           >
             <Ruler size={15} /> Maße
+          </button>
+          <button
+            className={`btn ${xrayMode ? 'btn-active' : 'btn-soft'}`}
+            onClick={() => setXrayMode(!xrayMode)}
+            title="Röntgenansicht: Verbinder durchsichtig mit Außenlinien"
+          >
+            <Eye size={15} /> Röntgen
           </button>
           <button className="btn btn-soft" onClick={() => fileInputRef.current?.click()} title="Projekt-JSON laden">
             <FolderOpen size={15} /> Laden
@@ -317,6 +368,16 @@ export function App() {
         <main className="viewport-area">
           <SceneCanvas onCanvasReady={(c) => (canvasRef.current = c)} />
 
+          {selectedNode && (
+            <button
+              className="floating-rotate-btn"
+              onClick={() => setRotateModalOpen(true)}
+              title="Ausgewähltes Bauteil in 90°-Schritten drehen"
+            >
+              <RotateCw size={15} /> 90° Drehen
+            </button>
+          )}
+
           {/* Statusleiste unten im Viewport */}
           <div className="viewport-hud">
             <span>
@@ -331,7 +392,11 @@ export function App() {
                 <button className="hud-cancel" onClick={() => setPendingPort(null)}>Abbrechen</button>
               </span>
             ) : (
-              <span className="hud-tip">Tipp: Blauen Port anklicken, um Rohre exakt anzudocken.</span>
+              <span className="hud-tip">
+                {selectedNodeUids.length + selectedPipeUids.length > 1
+                  ? `${selectedNodeUids.length + selectedPipeUids.length} Elemente gewählt · Strg+C / Strg+V zum Kopieren`
+                  : 'Tipp: Shift+Klick für Mehrfachauswahl · Strg+C / Strg+V kopiert · Blauer Port dockt Rohre an'}
+              </span>
             )}
           </div>
         </main>
@@ -385,6 +450,13 @@ export function App() {
                   </div>
 
                   <div className="section-title" style={{ marginTop: 10 }}>Drehen (90°)</div>
+                  <button
+                    className="btn btn-primary"
+                    style={{ width: '100%', justifyContent: 'center', marginBottom: 6 }}
+                    onClick={() => setRotateModalOpen(true)}
+                  >
+                    <RotateCw size={14} /> 90°-Dreh-Modal öffnen
+                  </button>
                   <div className="rot-grid">
                     <button className="btn btn-soft" onClick={() => rotateNodeAxis(selectedNode.uid, 'x', 90)}>
                       <RotateCw size={13} /> X +90°
@@ -421,17 +493,57 @@ export function App() {
                   <div className="prop-line"><span>Durchmesser:</span><strong>Ø {selectedPipe.diameterMm} mm</strong></div>
                   <div className="prop-line"><span>Achsmaß:</span><strong>{getPipeAxisLengthMm(selectedPipe)} mm</strong></div>
 
-                  <div className="section-title" style={{ marginTop: 10 }}>Länge anpassen (mm)</div>
+                  <div className="section-title" style={{ marginTop: 10 }}>Rohrlänge anpassen (Achsmaß mm)</div>
                   <div className="inline-row">
                     <input
                       type="number"
                       min={30}
                       max={4000}
                       step={10}
-                      value={getPipeAxisLengthMm(selectedPipe)}
-                      onChange={(e) => updatePipeLength(selectedPipe.uid, Math.max(30, Number(e.target.value)))}
+                      value={pipeLenDraft}
+                      onChange={(e) => setPipeLenDraft(e.target.value)}
+                      onBlur={() => {
+                        const val = Number(pipeLenDraft);
+                        if (!Number.isNaN(val) && val >= 30) {
+                          updatePipeLength(selectedPipe.uid, Math.round(val));
+                        } else {
+                          setPipeLenDraft(String(getPipeAxisLengthMm(selectedPipe)));
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          const val = Number(pipeLenDraft);
+                          if (!Number.isNaN(val) && val >= 30) {
+                            updatePipeLength(selectedPipe.uid, Math.round(val));
+                          }
+                        }
+                      }}
                     />
                     <span>mm</span>
+                    <button
+                      className="btn btn-primary"
+                      style={{ padding: '4px 8px', fontSize: '0.75rem' }}
+                      onClick={() => {
+                        const val = Number(pipeLenDraft);
+                        if (!Number.isNaN(val) && val >= 30) {
+                          updatePipeLength(selectedPipe.uid, Math.round(val));
+                        }
+                      }}
+                    >
+                      OK
+                    </button>
+                  </div>
+                  <div className="section-title" style={{ marginTop: 10 }}>Drehen (90°)</div>
+                  <div className="rot-grid">
+                    <button className="btn btn-soft" onClick={() => rotatePipeAxis(selectedPipe.uid, 'x', 90)}>
+                      <RotateCw size={13} /> X +90°
+                    </button>
+                    <button className="btn btn-soft" onClick={() => rotatePipeAxis(selectedPipe.uid, 'y', 90)}>
+                      <RotateCw size={13} /> Y +90°
+                    </button>
+                    <button className="btn btn-soft" onClick={() => rotatePipeAxis(selectedPipe.uid, 'z', 90)}>
+                      <RotateCw size={13} /> Z +90°
+                    </button>
                   </div>
 
                   <div className="section-title" style={{ marginTop: 10 }}>Farbe ändern</div>
@@ -541,6 +653,55 @@ export function App() {
           )}
         </aside>
       </div>
+
+      {/* 90-Grad Dreh-Modal */}
+      {rotateModalOpen && selectedNode && (
+        <div className="modal-backdrop" onClick={() => setRotateModalOpen(false)}>
+          <div className="rotate-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <div className="modal-title">Bauteil um 90° drehen</div>
+                <div className="modal-sub">{selectedNode.articleNumber}</div>
+              </div>
+              <button className="btn btn-soft" onClick={() => setRotateModalOpen(false)} style={{ padding: '4px 6px' }}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="modal-axes">
+              {([
+                { axis: 'x', label: 'X-Achse (Kippen)', idx: 0 },
+                { axis: 'y', label: 'Y-Achse (Drehen)', idx: 1 },
+                { axis: 'z', label: 'Z-Achse (Rollen)', idx: 2 },
+              ] as const).map(({ axis, label, idx }) => {
+                const deg = Math.round(((selectedNode.rotationEuler[idx] * 180) / Math.PI) % 360);
+                return (
+                  <div className="axis-row" key={axis}>
+                    <div className="axis-label">
+                      <span>{label}</span>
+                      <code>{deg}°</code>
+                    </div>
+                    <div className="axis-btns">
+                      <button className="btn btn-soft" onClick={() => rotateNodeAxis(selectedNode.uid, axis, -90)}>
+                        <RotateCcw size={14} /> -90°
+                      </button>
+                      <button className="btn btn-primary" onClick={() => rotateNodeAxis(selectedNode.uid, axis, 90)}>
+                        <RotateCw size={14} /> +90°
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="modal-footer">
+              <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setRotateModalOpen(false)}>
+                Fertig
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

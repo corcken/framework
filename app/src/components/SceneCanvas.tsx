@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
-import { Grid, Html, OrbitControls, TransformControls } from '@react-three/drei';
+import { Edges, Grid, Html, OrbitControls, TransformControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { PlacedNode, PipeSegment } from '../types/system';
@@ -74,13 +74,15 @@ const NodeMesh: React.FC<{ node: PlacedNode }> = ({ node }) => {
   const geom = useStlGeometry(node.stlPath);
   const selectedUid = useConfigStore((s) => s.selectedUid);
   const selectedType = useConfigStore((s) => s.selectedType);
+  const selectedNodeUids = useConfigStore((s) => s.selectedNodeUids);
+  const xrayMode = useConfigStore((s) => s.xrayMode);
   const selectItem = useConfigStore((s) => s.selectItem);
   const moveNode = useConfigStore((s) => s.moveNode);
   const pendingPort = useConfigStore((s) => s.pendingPort);
   const setPendingPort = useConfigStore((s) => s.setPendingPort);
   const connectPorts = useConfigStore((s) => s.connectPorts);
 
-  const isSelected = selectedType === 'node' && selectedUid === node.uid;
+  const isSelected = (selectedType === 'node' && selectedUid === node.uid) || selectedNodeUids.includes(node.uid);
   const groupRef = useRef<THREE.Group>(null);
 
   const handlePortClick = (e: any, portId: string) => {
@@ -103,18 +105,22 @@ const NodeMesh: React.FC<{ node: PlacedNode }> = ({ node }) => {
       rotation={node.rotationEuler}
       onClick={(e) => {
         e.stopPropagation();
-        selectItem(node.uid, 'node');
+        selectItem(node.uid, 'node', e.shiftKey);
       }}
     >
       {geom ? (
-        <mesh geometry={geom} rotation={[-Math.PI / 2, 0, 0]} castShadow receiveShadow>
+        <mesh geometry={geom} rotation={[-Math.PI / 2, 0, 0]} castShadow={!xrayMode} receiveShadow={!xrayMode}>
           <meshStandardMaterial
             color={node.color}
             roughness={0.45}
             metalness={0.1}
+            transparent={xrayMode}
+            opacity={xrayMode ? 0.16 : 1}
+            depthWrite={!xrayMode}
             emissive={isSelected ? '#0284c7' : '#000000'}
             emissiveIntensity={isSelected ? 0.25 : 0}
           />
+          {xrayMode && <Edges threshold={20} color={isSelected ? '#0284c7' : '#0f172a'} />}
         </mesh>
       ) : (
         <mesh>
@@ -154,6 +160,16 @@ const NodeMesh: React.FC<{ node: PlacedNode }> = ({ node }) => {
         <TransformControls
           object={groupRef.current}
           mode="translate"
+          onObjectChange={() => {
+            if (!groupRef.current) return;
+            const p = groupRef.current.position;
+            const nx = Math.round(p.x / 10) * 10;
+            const ny = Math.max(0, Math.round(p.y / 10) * 10);
+            const nz = Math.round(p.z / 10) * 10;
+            if (nx !== node.position[0] || ny !== node.position[1] || nz !== node.position[2]) {
+              moveNode(node.uid, [nx, ny, nz], false);
+            }
+          }}
           onMouseUp={() => {
             if (!groupRef.current) return;
             const p = groupRef.current.position;
@@ -161,7 +177,7 @@ const NodeMesh: React.FC<{ node: PlacedNode }> = ({ node }) => {
               Math.round(p.x / 10) * 10,
               Math.max(0, Math.round(p.y / 10) * 10),
               Math.round(p.z / 10) * 10,
-            ]);
+            ], true);
           }}
         />
       </>
@@ -174,54 +190,142 @@ const NodeMesh: React.FC<{ node: PlacedNode }> = ({ node }) => {
 const PipeMesh: React.FC<{ pipe: PipeSegment }> = ({ pipe }) => {
   const selectedUid = useConfigStore((s) => s.selectedUid);
   const selectedType = useConfigStore((s) => s.selectedType);
+  const selectedPipeUids = useConfigStore((s) => s.selectedPipeUids);
   const selectItem = useConfigStore((s) => s.selectItem);
+  const movePipe = useConfigStore((s) => s.movePipe);
+  const togglePipeEndLock = useConfigStore((s) => s.togglePipeEndLock);
   const showDimensions = useConfigStore((s) => s.showDimensions);
 
-  const isSelected = selectedType === 'pipe' && selectedUid === pipe.uid;
+  const isSelected = (selectedType === 'pipe' && selectedUid === pipe.uid) || selectedPipeUids.includes(pipe.uid);
+  const groupRef = useRef<THREE.Group>(null);
 
-  const { mid, quat, axisLen } = useMemo(() => {
+  const { mid, quat, axisLen, startLockPos, endLockPos } = useMemo(() => {
     const start = new THREE.Vector3(...pipe.startPos);
     const end = new THREE.Vector3(...pipe.endPos);
     const diff = new THREE.Vector3().subVectors(end, start);
     const len = diff.length();
+    const dir = len > 0.001 ? diff.clone().normalize() : new THREE.Vector3(0, 1, 0);
     const center = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
-    const q = new THREE.Quaternion();
-    if (len > 0.001) {
-      q.setFromUnitVectors(new THREE.Vector3(0, 1, 0), diff.clone().normalize());
-    }
-    return { mid: center, quat: q, axisLen: Math.max(1, len) };
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+
+    const offset = Math.min(42, len * 0.22);
+    const sLock = start.clone().addScaledVector(dir, offset);
+    const eLock = end.clone().addScaledVector(dir, -offset);
+
+    return {
+      mid: center,
+      quat: q,
+      axisLen: Math.max(1, Math.round(len)),
+      startLockPos: [sLock.x, sLock.y, sLock.z] as [number, number, number],
+      endLockPos: [eLock.x, eLock.y, eLock.z] as [number, number, number],
+    };
   }, [pipe.startPos, pipe.endPos]);
 
-  const cutLen = getPipeCutLengthMm(pipe);
+  const pipeGroup = (
+    <group>
+      <group
+        ref={groupRef}
+        position={mid}
+        quaternion={quat}
+        onClick={(e) => {
+          e.stopPropagation();
+          selectItem(pipe.uid, 'pipe', e.shiftKey);
+        }}
+      >
+        <mesh castShadow receiveShadow>
+          <cylinderGeometry args={[pipe.diameterMm / 2, pipe.diameterMm / 2, axisLen, 24]} />
+          <meshStandardMaterial
+            color={pipe.color}
+            roughness={0.32}
+            metalness={0.65}
+            emissive={isSelected ? '#0284c7' : '#000000'}
+            emissiveIntensity={isSelected ? 0.3 : 0}
+          />
+        </mesh>
+        {showDimensions && (
+          <Html center distanceFactor={950} style={{ pointerEvents: 'none' }}>
+            <div className="dim-label">
+              Ø{pipe.diameterMm} · {axisLen} mm
+            </div>
+          </Html>
+        )}
+      </group>
 
-  return (
-    <group
-      position={mid}
-      quaternion={quat}
-      onClick={(e) => {
-        e.stopPropagation();
-        selectItem(pipe.uid, 'pipe');
-      }}
-    >
-      <mesh castShadow receiveShadow>
-        <cylinderGeometry args={[pipe.diameterMm / 2, pipe.diameterMm / 2, axisLen, 24]} />
-        <meshStandardMaterial
-          color={pipe.color}
-          roughness={0.32}
-          metalness={0.65}
-          emissive={isSelected ? '#0284c7' : '#000000'}
-          emissiveIntensity={isSelected ? 0.3 : 0}
-        />
-      </mesh>
-      {showDimensions && (
-        <Html center distanceFactor={950} style={{ pointerEvents: 'none' }}>
-          <div className="dim-label">
-            Ø{pipe.diameterMm} · {cutLen} mm
-          </div>
+      {/* Lock-Symbol oder offener Snap-Punkt am Start-Ende (entlang des Abgangs versetzt) */}
+      {pipe.startNodeUid ? (
+        <Html position={startLockPos} center distanceFactor={950}>
+          <button
+            className={`lock-badge ${pipe.startLocked !== false ? 'locked' : 'open'}`}
+            title={pipe.startLocked !== false ? 'Abgang verbunden (Locked) – klicken zum Entsperren' : 'Abgang entsperrt (Open) – klicken zum Sperren'}
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePipeEndLock(pipe.uid, 'start');
+            }}
+          >
+            {pipe.startLocked !== false ? '🔒' : '🔓'}
+          </button>
         </Html>
+      ) : (
+        <mesh position={pipe.startPos}>
+          <sphereGeometry args={[Math.max(6, pipe.diameterMm * 0.28), 14, 14]} />
+          <meshStandardMaterial color="#f59e0b" emissive="#f59e0b" emissiveIntensity={0.4} transparent opacity={0.85} />
+        </mesh>
+      )}
+
+      {/* Lock-Symbol oder offener Snap-Punkt am End-Ende (entlang des Abgangs versetzt) */}
+      {pipe.endNodeUid ? (
+        <Html position={endLockPos} center distanceFactor={950}>
+          <button
+            className={`lock-badge ${pipe.endLocked !== false ? 'locked' : 'open'}`}
+            title={pipe.endLocked !== false ? 'Abgang verbunden (Locked) – klicken zum Entsperren' : 'Abgang entsperrt (Open) – klicken zum Sperren'}
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePipeEndLock(pipe.uid, 'end');
+            }}
+          >
+            {pipe.endLocked !== false ? '🔒' : '🔓'}
+          </button>
+        </Html>
+      ) : (
+        <mesh position={pipe.endPos}>
+          <sphereGeometry args={[Math.max(6, pipe.diameterMm * 0.28), 14, 14]} />
+          <meshStandardMaterial color="#f59e0b" emissive="#f59e0b" emissiveIntensity={0.4} transparent opacity={0.85} />
+        </mesh>
       )}
     </group>
   );
+
+  if (isSelected && groupRef.current) {
+    return (
+      <>
+        {pipeGroup}
+        <TransformControls
+          object={groupRef.current}
+          mode="translate"
+          onObjectChange={() => {
+            if (!groupRef.current) return;
+            const p = groupRef.current.position;
+            const dx = Math.round((p.x - mid.x) / 10) * 10;
+            const dy = Math.round((p.y - mid.y) / 10) * 10;
+            const dz = Math.round((p.z - mid.z) / 10) * 10;
+            if (Math.abs(dx) >= 10 || Math.abs(dy) >= 10 || Math.abs(dz) >= 10) {
+              movePipe(pipe.uid, [dx, dy, dz], false);
+            }
+          }}
+          onMouseUp={() => {
+            if (!groupRef.current) return;
+            const p = groupRef.current.position;
+            const dx = p.x - mid.x;
+            const dy = p.y - mid.y;
+            const dz = p.z - mid.z;
+            movePipe(pipe.uid, [dx, dy, dz], true);
+          }}
+        />
+      </>
+    );
+  }
+
+  return pipeGroup;
 };
 
 export const SceneCanvas: React.FC<{

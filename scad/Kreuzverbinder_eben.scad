@@ -25,10 +25,13 @@ module kreuzverbinder_eben() {
             rotate([90, 0, 0])
                 cylinder(d=aussen_durchmesser, h=gesamt_laenge, center=true);
         }
-        rotate([0, 90, 0])
-            cylinder(d=innen_durchmesser, h=gesamt_laenge + 2, center=true);
-        rotate([90, 0, 0])
-            cylinder(d=innen_durchmesser, h=gesamt_laenge + 2, center=true);
+        // 4 Muffen mit Anstoßkante ab aussen_durchmesser/2
+        for (a = [0, 90, 180, 270]) {
+            rotate([0, 0, a])
+                rotate([0, 90, 0])
+                translate([0, 0, aussen_durchmesser/2])
+                cylinder(d=innen_durchmesser, h=muffen_laenge + 2);
+        }
 
         // 4 Fixierbohrungen
         for (s = [-1, 1]) {

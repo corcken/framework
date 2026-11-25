@@ -40,11 +40,13 @@ module grundform_winkel() {
 
 module aussparung_rohrkanaele() {
     union() {
-        sphere(d=innen_durchmesser);
+        // Bohrung beginnt erst ab aussen_durchmesser/2 -> saubere Anstoßkante im Inneren
         rotate([0, 90, 0])
-            cylinder(d=innen_durchmesser, h=muffen_laenge + aussen_durchmesser + 2);
+            translate([0, 0, aussen_durchmesser/2])
+            cylinder(d=innen_durchmesser, h=muffen_laenge + 2);
         rotate([-90, 0, 0])
-            cylinder(d=innen_durchmesser, h=muffen_laenge + aussen_durchmesser + 2);
+            translate([0, 0, aussen_durchmesser/2])
+            cylinder(d=innen_durchmesser, h=muffen_laenge + 2);
     }
 }
 
