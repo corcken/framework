@@ -31,11 +31,25 @@ export interface CatalogVariantInfo {
   meshOffset?: [number, number, number];
 }
 
+export type ItemCategory =
+  | 'rohre'
+  | 'ecken_winkel'
+  | 't_kreuz'
+  | 'muffen_adapter'
+  | 'halterungen'
+  | 'abschluss_fuss';
+
+export interface CategoryDef {
+  id: ItemCategory;
+  name: string;
+  description?: string;
+}
+
 export interface CatalogItem {
   id: string;
   articleCode: string;
   name: string;
-  category: 'verbinder' | 'muffen' | 'abschluss';
+  category: ItemCategory;
   profileFamily: ProfileFamily;
   description: string;
   isReducer?: boolean;
@@ -53,6 +67,7 @@ export interface PlacedNode {
   color: string;
   stlPath: string;
   ports: PortDef[];
+  locked?: boolean;
 }
 
 export interface PipeSegment {
@@ -67,9 +82,12 @@ export interface PipeSegment {
   endNodeUid?: string;
   endPortId?: string;
   endLocked?: boolean;
+  /** Einstecktiefe am Start – nur Information, beeinflusst die Rohrlänge nicht. */
   startInsertionMm: number;
+  /** Einstecktiefe am Ende – nur Information, beeinflusst die Rohrlänge nicht. */
   endInsertionMm: number;
   color: string;
+  locked?: boolean;
 }
 
 export interface ProjectMeta {
@@ -84,4 +102,11 @@ export interface ProjectFile {
   meta: ProjectMeta;
   nodes: PlacedNode[];
   pipes: PipeSegment[];
+}
+
+/** Farbige 3D-Ansicht für den PDF-Export (ohne Arbeitsraster/Helfer). */
+export interface ScenePhoto {
+  dataUrl: string;
+  width: number;
+  height: number;
 }
